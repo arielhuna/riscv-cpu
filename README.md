@@ -121,7 +121,7 @@ CPU-level tests run a program and check the final register file and data memory:
 
 ## Verification
 
-Four layers, from the inside out:
+Five layers, from the inside out:
 
 | Layer | What | Catches |
 |---|---|---|
@@ -129,6 +129,7 @@ Four layers, from the inside out:
 | Program testbenches | `tb_cpu_*`, `tb_cpu_pipe_*`: real programs, registers / memory / pipeline cards checked | wrong wiring, wrong timing |
 | Assertions | rules checked every cycle inside `cpu_pipe` (simulation only) | a rule broken mid-run, even if the final result looks right |
 | Official tests | `riscv-tests` rv32ui on both cores | a misread of the ISA spec (tests written by someone else) |
+| Reference model | `refmodel.py`: a second, timing-free implementation of the ISA | a bug the testbench's own expected values share with the RTL |
 
 **Assertions** (`cpu_pipe.sv`, inside `` `ifndef SYNTHESIS ``, so they add no hardware): a store never writes a register, `stall` and `flush` are never active together, every PC is 4-byte aligned (`imem` ignores `addr[1:0]`, so a misaligned jump would otherwise fail silently), and `reg_we` is never `x` after reset (an unconnected wire). A failing assertion prints `FAILED: assertion <name>, pc = ...` and stops, so `run_all` marks the test FAIL. Re-adding an old bug (`reg_we = 1` for stores) passes `tb_cpu_mem` but stops `tb_cpu_pipe_b` at the first store.
 
@@ -136,7 +137,15 @@ Four layers, from the inside out:
 
 **`riscv-tests`** (`tb_rvtests`, [`rvtests/`](rvtests/)): the 40 rv32ui tests (all except `fence_i` and `ma_data`), compiled with a minimal environment of our own (no CSRs: pass writes 1 to `tohost`, fail writes the failing test case number). One simulation loads each test into both cores in turn and checks `tohost`: **80 / 80 pass**.
 
-**Reference model** (`refmodel.py`, in progress): an instruction-set simulator in Python, one instruction at a time with no timing, used to produce expected results for any program. Done so far: sign extension, field decode, the five immediate formats and the ALU, each with its own self-test.
+**Reference model** (`refmodel.py`): an instruction-set simulator in Python (the role Spike plays for real RISC-V cores). It executes one instruction at a time with no clock and no pipeline, so it shares no code and no timing with the RTL: fetch, decode, the five immediate formats, ALU, byte / half / word loads and stores (little-endian), branch conditions, jumps, LUI and AUIPC. It runs until `tohost` is written or the program jumps to itself, and can print the registers or a memory signature. Every function has a unit self-test (`python refmodel.py`).
+
+| Program | Model result |
+|---|---|
+| `test_sort` | x1 = 0x28, x11 = 4, x28 = 0xC, x29 = 5, x30 = 9 (same as both cores and the board) |
+| `test_sig` | the 8 signature words match `test_sig.ref` |
+| `riscv-tests` rv32ui | 40 / 40 pass (`tohost = 1`) |
+
+Because it is independent, it catches bugs the official tests can miss on the CPU itself: those tests build their expected values by running on the core, so a broken forwarding path failed only 5 of 40, while a classic decoder bug in the model (treating `instr[30]` of a negative ADDI immediate as SUB) fails 36 of 40.
 
 ## FPGA (Basys 3)
 
@@ -183,6 +192,15 @@ A bubble only has to have no side effects (`reg_we`, `mem_we`, `branch`, `jump`,
   python rvasm.py -e "SW x5, 4(x6)"           # encode a single line
   ```
 
+- **`refmodel.py`**: the reference model (see [Verification](#verification)).
+
+  ```
+  python refmodel.py                                          # unit self-test
+  python refmodel.py programs\test_sort.hex --regs           # run, print non-zero registers
+  python refmodel.py programs\test_sig.hex --sig 0x200 8     # print 8 words from 0x200
+  python refmodel.py rvtests\hex\add.hex --data rvtests\hex\add.data.hex
+  ```
+
 - **`rvtests/build.py`**: rebuilds the `riscv-tests` hex files (needs `riscv64-unknown-elf-gcc` and a `riscv-tests` checkout).
 
 - **`sim.bat`**: compiles all packages and modules, then elaborates and runs one testbench in XSim.
@@ -211,7 +229,7 @@ rvtests/    riscv-tests rv32ui compiled for this CPU (env, linker script, build 
 docs/       instruction and pipeline references (PDF + generators)
 lessons/    early Verilog exercises, not part of the CPU or the regression
 rvasm.py    assembler
-refmodel.py reference model (in progress)
+refmodel.py reference model (instruction-set simulator)
 ```
 
 ## Run
@@ -224,6 +242,6 @@ refmodel.py reference model (in progress)
 ## Roadmap
 
 1. ~~Complete single-cycle core: all branches, LUI, AUIPC~~ ✅ done (Nov 2026)
-2. 5-stage pipeline: ~~forwarding~~ ✅, ~~load-use stall~~ ✅, ~~flush~~ ✅, ~~CPI~~ ✅, ~~Fmax vs single-cycle on the Basys 3~~ ✅ (running on the board: pending)
-3. Verification: ~~assertions~~ ✅, ~~signature tests~~ ✅, ~~`riscv-tests`~~ ✅ (40 / 40 on both cores), reference model (in progress)
+2. 5-stage pipeline: ~~forwarding~~ ✅, ~~load-use stall~~ ✅, ~~flush~~ ✅, ~~CPI~~ ✅, ~~Fmax vs single-cycle on the Basys 3~~ ✅, ~~running on the board~~ ✅
+3. Verification: ~~assertions~~ ✅, ~~signature tests~~ ✅, ~~`riscv-tests`~~ ✅ (40 / 40 on both cores), ~~reference model~~ ✅
 4. C toolchain: run a compiled Hello World over a UART peripheral
