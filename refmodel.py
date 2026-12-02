@@ -72,6 +72,28 @@ def store(mem, addr, size, value):
     value &= (1 << size * 8) - 1                              # keep only the bytes we store
     mem[addr:addr + size] = value.to_bytes(size, "little")    # number -> bytes, low byte first
 
+
+
+def taken(funct3, a, b):
+    """Branch condition, like br_cond in cpu.sv. a = rs1, b = rs2 (unsigned 32-bit)."""
+    lt  = sext(a, 32) < sext(b,32)                         # signed   a < b  (BLT)
+    ltu = a < b                         # unsigned a < b  (BLTU)
+    if   funct3 == 0: return a == b    # BEQ
+    elif funct3 == 1: return a != b    # BNE
+    elif funct3 == 4: return lt        # BLT
+    elif funct3 == 5: return not lt    # BGE
+    elif funct3 == 6: return ltu       # BLTU
+    elif funct3 == 7: return not ltu   # BGEU
+    return False
+
+
+
+
+
+
+
+
+
 if __name__ == "__main__":
     tests = [                                           # (funct3, alt, a, b, expected)
         (0, 1, 5, 8, 0xFFFFFFFD),                       # SUB:  5 - 8
@@ -109,3 +131,16 @@ if __name__ == "__main__":
     store(mem, 130, 2, 0xCAFEBEEF)                        # SH: only 0xBEEF
     got = load(mem, 128, 4, False)
     print(f"store  got {got:08X}  {'ok' if got == 0xBEEFAB78 else 'WRONG, exp BEEFAB78'}")
+
+
+
+    for f3, a, b, exp in [                                # (funct3, rs1, rs2, expected)
+        (0, 7, 7, True),                                  # BEQ  7 == 7
+        (1, 7, 7, False),                                 # BNE  7 != 7
+        (4, 0xFFFFFFFD, 5, True),                         # BLT  -3 < 5
+        (5, 5, 5, True),                                  # BGE  5 >= 5 (equal counts)
+        (6, 0xFFFFFFFD, 5, False),                        # BLTU 0xFFFFFFFD < 5? no
+        (7, 0xFFFFFFFD, 5, True),                         # BGEU
+    ]:
+        got = taken(f3, a, b)
+        print(f"taken f3={f3}  got {got}  {'ok' if got == exp else 'WRONG'}")
