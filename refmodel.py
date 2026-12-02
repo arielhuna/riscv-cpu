@@ -45,6 +45,33 @@ def alu(funct3, alt, a, b):
     else:             r = a & b                         # AND
     return r & MASK
 
+
+def load_hex(path):
+    """Read a .hex file (one 32-bit word per line, comments after //) into a list of ints."""
+    words = []
+    with open(path) as f:
+        for line in f:
+            line = line.split("//")[0].strip()    # drop the comment and spaces
+            if line == "":                              # skip empty lines
+                continue
+            words.append(int(line, 16))         # hex text -> number
+    return words
+
+def load(mem, addr, size, signed):
+    """Read 1, 2 or 4 bytes (little-endian) like LB/LH/LW; signed = LB/LH, else LBU/LHU."""
+    addr &= 0x3FF                                         # 1024-byte dmem, like addr[9:0]
+    value = int.from_bytes(mem[addr:addr + size], "little")   # bytes -> number, low byte first
+    if signed:
+        value = sext(value, size*8)                         # how many bits did we read?
+    return value & MASK
+
+
+def store(mem, addr, size, value):
+    """Write the low 1, 2 or 4 bytes of value (little-endian) like SB/SH/SW."""
+    addr &= 0x3FF
+    value &= (1 << size * 8) - 1                              # keep only the bytes we store
+    mem[addr:addr + size] = value.to_bytes(size, "little")    # number -> bytes, low byte first
+
 if __name__ == "__main__":
     tests = [                                           # (funct3, alt, a, b, expected)
         (0, 1, 5, 8, 0xFFFFFFFD),                       # SUB:  5 - 8
@@ -58,3 +85,27 @@ if __name__ == "__main__":
     for f3, alt, a, b, exp in tests:
         got = alu(f3, alt, a, b)
         print(f"f3={f3} alt={alt}  got {got:08X}  {'ok' if got == exp else f'WRONG, exp {exp:08X}'}")
+
+
+    prog = load_hex("programs/test_sort.hex")
+    print(len(prog), f"{prog[0]:08X}")
+
+
+    mem = bytearray(1024)
+    mem[64:68] = bytes([0x78, 0x56, 0x34, 0xF2])          # SW 0xF2345678 to address 64
+    for addr, size, signed, exp in [                      # (addr, size, signed, expected)
+        (64, 4, False, 0xF2345678),                       # LW
+        (64, 1, True,  0x00000078),                       # LB:  0x78, sign bit 0
+        (67, 1, True,  0xFFFFFFF2),                       # LB:  0xF2, sign bit 1
+        (67, 1, False, 0x000000F2),                       # LBU: no extension
+        (66, 2, True,  0xFFFFF234),                       # LH:  bytes 66,67
+    ]:
+        got = load(mem, addr, size, signed)
+        print(f"load {addr} {size}  got {got:08X}  {'ok' if got == exp else f'WRONG, exp {exp:08X}'}")
+
+
+    store(mem, 128, 4, 0x12345678)                        # SW
+    store(mem, 129, 1, 0x123456AB)                        # SB: only 0xAB
+    store(mem, 130, 2, 0xCAFEBEEF)                        # SH: only 0xBEEF
+    got = load(mem, 128, 4, False)
+    print(f"store  got {got:08X}  {'ok' if got == 0xBEEFAB78 else 'WRONG, exp BEEFAB78'}")
